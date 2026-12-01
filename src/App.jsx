@@ -3,7 +3,11 @@ import "./App.css";
 import ChatBot from "./ChatBot.jsx";
 
 // Dev: Vite proxies /api -> http://localhost:5000.  Production: same domain.
-const API = import.meta.env.VITE_API_URL || "";
+// Local development uses Vite proxy.
+// Production connects to the deployed Render backend.
+const API =
+  import.meta.env.VITE_API_URL ||
+  (import.meta.env.DEV ? "" : "https://smart-store-backend-diz3.onrender.com");
 const PAGE_SIZE = 12;
 
 const money = (n) =>
@@ -117,9 +121,9 @@ export default function App() {
       current
         ? prev.map((i) => (i.id === p.id ? { ...i, quantity: i.quantity + 1, stock: p.stock } : i))
         : [
-            ...prev,
-            { id: p.id, title: p.title, price: Number(p.price), thumbnail: p.thumbnail, quantity: 1, stock: p.stock },
-          ]
+          ...prev,
+          { id: p.id, title: p.title, price: Number(p.price), thumbnail: p.thumbnail, quantity: 1, stock: p.stock },
+        ]
     );
     setToast(`${p.title} added to cart`);
   }
