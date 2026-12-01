@@ -1,45 +1,85 @@
 
-const nodemailer = require("nodemailer");
 require("dotenv").config();
 
-// 1. Gmail configuration
-const EMAIL_USER = process.env.EMAIL_USER;
-const EMAIL_PASS = process.env.EMAIL_PASS?.replace(/\s+/g, "");
+const BREVO_API_KEY = process.env.BREVO_API_KEY;
+const SENDER_EMAIL = process.env.BREVO_SENDER_EMAIL;
+const SENDER_NAME = process.env.BREVO_SENDER_NAME || "Smart Store";
 
-if (!EMAIL_USER || !EMAIL_PASS) {
-  console.error("ERROR: EMAIL_USER or EMAIL_PASS missing in .env file");
-}
+const BREVO_URL = "https://api.brevo.com/v3/smtp/email";
 
-// 2. Create Gmail transporter
-const transporter = nodemailer.createTransport({
-  host: "smtp.gmail.com",
-  port: 465,
-  secure: true,
-  auth: {
-    user: EMAIL_USER,
-    pass: EMAIL_PASS,
-  },
-});
+// Check Brevo configuration
+function checkConfig() {
+  if (!BREVO_API_KEY) {
+    throw new Error("BREVO_API_KEY is missing");
+  }
 
-// 3. Verify Gmail SMTP connection
-async function verifyEmailConnection() {
-  try {
-    if (!EMAIL_USER || !EMAIL_PASS) {
-      throw new Error("Gmail credentials missing in .env");
-    }
-
-    await transporter.verify();
-    console.log("Gmail SMTP connection successful!");
-    return true;
-  } catch (error) {
-    console.error("Gmail SMTP connection failed:", error.message);
-    throw error;
+  if (!SENDER_EMAIL) {
+    throw new Error("BREVO_SENDER_EMAIL is missing");
   }
 }
 
-// 4. Common email design
-const FROM = () => `"Smart Store" <${EMAIL_USER}>`;
+// Send email using Brevo API
+async function sendEmail(email, subject, html, textContent) {
+  checkConfig();
 
+  if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    throw new Error("Invalid recipient email address");
+  }
+
+  const response = await fetch(BREVO_URL, {
+    method: "POST",
+    headers: {
+      "accept": "application/json",
+      "api-key": BREVO_API_KEY,
+      "content-type": "application/json",
+    },
+    body: JSON.stringify({
+      sender: {
+        name: SENDER_NAME,
+        email: SENDER_EMAIL,
+      },
+      to: [{ email }],
+      subject,
+      htmlContent: html,
+      textContent,
+    }),
+  });
+
+  const result = await response.json().catch(() => ({}));
+
+  if (!response.ok) {
+    console.error("BREVO API ERROR:", result);
+    throw new Error(
+      result.message || `Brevo API failed with status ${response.status}`
+    );
+  }
+
+  console.log("Email sent successfully:", result.messageId);
+  return result;
+}
+
+// Verify Brevo API connection
+async function verifyEmailConnection() {
+  checkConfig();
+
+  const response = await fetch("https://api.brevo.com/v3/account", {
+    method: "GET",
+    headers: {
+      "accept": "application/json",
+      "api-key": BREVO_API_KEY,
+    },
+  });
+
+  if (!response.ok) {
+    const error = await response.text();
+    throw new Error(`Brevo connection failed: ${error}`);
+  }
+
+  console.log("Brevo API connection successful!");
+  return true;
+}
+
+// Common email design
 const money = (n) =>
   "₹" +
   Number(n).toLocaleString("en-IN", {
@@ -76,57 +116,43 @@ function shell(title, body) {
   </html>`;
 }
 
-// 5. Send OTP email
+// Send OTP email
 async function sendOtpEmail(email, otp) {
   try {
-    if (!EMAIL_USER || !EMAIL_PASS) {
-      throw new Error("EMAIL_USER or EMAIL_PASS missing in .env");
-    }
-
-    if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-      throw new Error("Invalid recipient email address");
-    }
-
     if (!/^\d{6}$/.test(String(otp))) {
       throw new Error("OTP must contain exactly 6 digits");
     }
 
-    const result = await transporter.sendMail({
-      from: FROM(),
-      to: email,
-      subject: `${otp} is your Smart Store verification code`,
-      text: `Your Smart Store OTP is ${otp}. It is valid for 5 minutes. Do not share it with anyone.`,
-      html: shell(
-        "Verify your order",
-        `<p style="color:#555;margin:0 0 18px">
-          Use this code to confirm your order. It is valid for <b>5 minutes</b>.
-        </p>
-        <div style="font-size:36px;letter-spacing:10px;font-weight:800;color:#6d4aff;background:#f1edff;border-radius:12px;padding:16px;text-align:center">
-          ${esc(otp)}
-        </div>
-        <p style="color:#999;font-size:13px;margin-top:18px">
-          Never share this code with anyone.
-        </p>`
-      ),
-    });
+    const html = shell(
+      "Verify your order",
+      `<p style="color:#555;margin:0 0 18px">
+        Use this code to confirm your order. It is valid for <b>5 minutes</b>.
+      </p>
+      <div style="font-size:36px;letter-spacing:10px;font-weight:800;color:#6d4aff;background:#f1edff;border-radius:12px;padding:16px;text-align:center">
+        ${esc(otp)}
+      </div>
+      <p style="color:#999;font-size:13px;margin-top:18px">
+        Never share this code with anyone.
+      </p>`
+    );
 
-    console.log("OTP email sent successfully:", result.messageId);
-    return result;
+    return await sendEmail(
+      email,
+      `${otp} is your Smart Store verification code`,
+      html,
+      `Your Smart Store OTP is ${otp}. It is valid for 5 minutes. Do not share it with anyone.`
+    );
   } catch (error) {
     console.error("OTP EMAIL ERROR:", error.message);
     throw error;
   }
 }
 
-// 6. Send order confirmation email
+// Send order confirmation email
 async function sendOrderEmail(email, order) {
   try {
-    if (!EMAIL_USER || !EMAIL_PASS) {
-      throw new Error("Gmail credentials missing in .env");
-    }
-
-    if (!email || !order || !Array.isArray(order.items)) {
-      throw new Error("Invalid order or recipient email");
+    if (!order || !Array.isArray(order.items)) {
+      throw new Error("Invalid order details");
     }
 
     const rows = order.items
@@ -142,43 +168,47 @@ async function sendOrderEmail(email, order) {
       )
       .join("");
 
-    const result = await transporter.sendMail({
-      from: FROM(),
-      to: email,
-      subject: `Order confirmed - ${esc(order.orderNumber)}`,
-      html: shell(
-        "Thanks, your order is confirmed!",
-        `<p style="color:#555;margin:0 0 4px">
-          Hi ${esc(order.customerName)}, order number
-          <b>${esc(order.orderNumber)}</b>
-        </p>
+    const html = shell(
+      "Thanks, your order is confirmed!",
+      `<p style="color:#555;margin:0 0 4px">
+        Hi ${esc(order.customerName)}, order number
+        <b>${esc(order.orderNumber)}</b>
+      </p>
 
-        <table style="width:100%;border-collapse:collapse;margin:16px 0;color:#333">
-          ${rows}
-          <tr>
-            <td style="padding-top:12px;font-weight:700">Total</td>
-            <td style="padding-top:12px;text-align:right;font-weight:700;color:#6d4aff">
-              ${money(order.total)}
-            </td>
-          </tr>
-        </table>
+      <table style="width:100%;border-collapse:collapse;margin:16px 0;color:#333">
+        ${rows}
+        <tr>
+          <td style="padding-top:12px;font-weight:700">Total</td>
+          <td style="padding-top:12px;text-align:right;font-weight:700;color:#6d4aff">
+            ${money(order.total)}
+          </td>
+        </tr>
+      </table>
 
-        <p style="color:#555;margin:0">
-          <b>Delivery address</b><br>
-          ${esc(order.address).replace(/\n/g, "<br>")}
-        </p>`
-      ),
-    });
+      <p style="color:#555;margin:0">
+        <b>Delivery address</b><br>
+        ${esc(order.address).replace(/\n/g, "<br>")}
+      </p>`
+    );
 
-    console.log("Order email sent successfully:", result.messageId);
-    return result;
+    const plainText =
+      `Thanks, your order is confirmed!\n` +
+      `Order number: ${order.orderNumber}\n` +
+      `Total: ${money(order.total)}\n` +
+      `Delivery address: ${order.address}`;
+
+    return await sendEmail(
+      email,
+      `Order confirmed - ${order.orderNumber}`,
+      html,
+      plainText
+    );
   } catch (error) {
     console.error("ORDER EMAIL ERROR:", error.message);
     throw error;
   }
 }
 
-// 7. Export functions
 module.exports = {
   sendOtpEmail,
   sendOrderEmail,
