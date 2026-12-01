@@ -1,0 +1,10 @@
+
+node_modules/
+dist/
+.env
+.env.*
+!.env.example
+backend/node_modules/
+backend/.env
+backend/whatsapp_auth/
+*.log
